@@ -61,11 +61,15 @@ def _search_type(raw: Optional[str]) -> str:
     return _SEARCH_TYPES[mode]
 
 
+_STOP = object()
+
+
 class _TurnWriter:
     """Writes turns on one background thread, in order, and can wait for them.
 
     The thread is a daemon so a hung API can never block interpreter exit; turns are
     not lost on exit because ``flush()`` runs from ``shutdown()`` and from an atexit hook.
+    ``stop()`` ends the thread once the queue is empty; a later ``submit()`` starts a new one.
     """
 
     def __init__(self) -> None:
@@ -77,17 +81,31 @@ class _TurnWriter:
     def submit(self, job: Callable[[], None]) -> None:
         ctx = contextvars.copy_context()  # keep Hermes' per-profile scope for the write
         with self._lock:
-            if self._thread is None or not self._thread.is_alive():
+            self._queue.put(lambda: ctx.run(job))
+            if self._thread is None:
                 self._thread = threading.Thread(
                     target=self._run, name="hydradb-turn-writer", daemon=True
                 )
                 self._thread.start()
-        self._queue.put(lambda: ctx.run(job))
+
+    def stop(self) -> None:
+        """End the thread after the queued turns (no-op when no thread runs)."""
+        with self._lock:
+            if self._thread is not None:
+                self._queue.put(_STOP)
 
     def _run(self) -> None:
         while True:
             job = self._queue.get()
             try:
+                if job is _STOP:
+                    with self._lock:
+                        # A turn queued after the stop request keeps this thread alive;
+                        # otherwise exit, and the next submit() starts a new thread.
+                        if self._queue.empty():
+                            self._thread = None
+                            return
+                    continue
                 job()
             except Exception as exc:
                 logger.warning("HydraDB: could not save a turn: %s", exc)
@@ -201,8 +219,10 @@ class HydraDBMemoryProvider(_BaseMemoryProvider):
         self._writer.submit(lambda: client.add_conversation(user, assistant, infer=False))
 
     def shutdown(self) -> None:
-        """Hermes calls this at session end: wait (bounded) until queued turns are written."""
+        """Hermes calls this at session end: wait (bounded) until queued turns are written,
+        then stop the writer thread so evicted providers do not leak threads."""
         self._writer.flush(self.flush_timeout)
+        self._writer.stop()
 
 
 def register(ctx) -> None:

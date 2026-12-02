@@ -145,3 +145,26 @@ def test_prefetch_injects_nothing_when_no_results(monkeypatch):
         json=_query_ok([], "# Instructions\n\nNo results found for this query.\n"),
     )
     assert _provider(monkeypatch).prefetch("codename?") == ""
+
+
+def _writer_threads():
+    return [t for t in threading.enumerate() if t.name == "hydradb-turn-writer"]
+
+
+def test_shutdown_stops_the_writer_thread():
+    """A gateway builds one provider per agent and evicts it later; an idle writer thread
+    left behind after shutdown() would leak one thread per evicted agent."""
+    before = len(_writer_threads())
+    client = _RecordingClient()
+    p = HydraDBMemoryProvider(client=client)
+    p.sync_turn("u", "a")
+    p.shutdown()
+    for _ in range(50):
+        if len(_writer_threads()) == before:
+            break
+        time.sleep(0.02)
+    assert len(_writer_threads()) == before
+    # The provider still works if Hermes sends another turn after shutdown().
+    p.sync_turn("u2", "a2")
+    p.shutdown()
+    assert client.saved == [("u", "a"), ("u2", "a2")]
