@@ -1,33 +1,21 @@
-"""Minimal HydraDB HTTP client - public API only.
-
-Wraps the three public endpoints these integrations need:
-
-* ``POST /query``          - hybrid recall over memory or knowledge (JSON body)
-* ``POST /context/ingest`` - write knowledge (multipart ``app_knowledge``)
-* ``DELETE /context``      - remove context by id (JSON body)
-
-Ingestion uses the public knowledge path (``app_knowledge``); the memory-family
-write route is not exposed on the public API, so text/conversations are stored
-as knowledge. Auth is ``Authorization: Bearer <api_key>``. Responses are the
-standard ``{"success", "data", "error", "meta"}`` envelope; recall results live
-in ``data.chunks``. Chunks are normalised so callers do not depend on the wire
-shape.
-"""
+"""Python adapter for query, knowledge ingestion and deletion via the HydraDB TypeScript SDK."""
 
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable
 
-import requests
-
 DEFAULT_BASE_URL = "https://api.hydradb.com"
+_SDK_VERSION = "2.1.8"
 
 
 class HydraDBError(RuntimeError):
-    """Raised when the HydraDB API returns an error envelope or bad status."""
+    """Raised when the HydraDB SDK cannot complete a request."""
 
 
 @dataclass
@@ -42,7 +30,7 @@ class HydraChunk:
 
 
 class HydraDBClient:
-    """Thin, dependency-light client for HydraDB recall and ingestion."""
+    """Synchronous Python client backed by the HydraDB TypeScript SDK."""
 
     def __init__(
         self,
@@ -51,7 +39,6 @@ class HydraDBClient:
         sub_tenant_id: str = "",
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = 15.0,
-        session: requests.Session | None = None,
     ) -> None:
         if not api_key:
             raise ValueError("api_key is required")
@@ -62,23 +49,47 @@ class HydraDBClient:
         self.sub_tenant_id = sub_tenant_id
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
-        self._session = session or requests.Session()
-
-    @property
-    def _auth_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.api_key}", "API-Version": "2"}
-
-    def _unwrap(self, resp: requests.Response) -> dict[str, Any]:
+        self._node = shutil.which("node")
+        if not self._node:
+            raise HydraDBError("Node.js 22 or later is required to run the HydraDB TypeScript SDK")
+        self._sdk = Path.home() / ".hydradb" / "python-plugins" / "node_modules" / "@hydradb" / "sdk"
         try:
-            body = resp.json()
-        except ValueError:
-            raise HydraDBError(f"HTTP {resp.status_code}: {resp.text[:200]}")
-        if not body.get("success", False):
-            err = body.get("error") or {}
+            version = json.loads((self._sdk / "package.json").read_text(encoding="utf-8"))["version"]
+        except (OSError, ValueError, KeyError, TypeError):
+            version = None
+        if version != _SDK_VERSION:
             raise HydraDBError(
-                f"{err.get('code', 'ERROR')}: {err.get('message', resp.text[:200])}"
+                'Install the HydraDB TypeScript SDK with '
+                f'npm install --prefix "$HOME/.hydradb/python-plugins" --save-exact @hydradb/sdk@{_SDK_VERSION}'
             )
-        return body.get("data") or {}
+
+    def _call(self, operation: str, **request: Any) -> dict[str, Any]:
+        payload = {
+            "operation": operation,
+            "token": self.api_key,
+            "baseUrl": self.base_url,
+            "timeoutInSeconds": self.timeout,
+            "request": request,
+        }
+        try:
+            result = subprocess.run(
+                [self._node, str(Path(__file__).with_name("_sdk.cjs")), str(self._sdk)],
+                input=json.dumps(payload),
+                text=True,
+                encoding="utf-8",
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=self.timeout + 1,
+                check=True,
+            )
+            response = json.loads(result.stdout)
+        except subprocess.TimeoutExpired:
+            raise HydraDBError("HydraDB SDK request timed out") from None
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            raise HydraDBError("HydraDB SDK bridge failed") from None
+        if "error" in response:
+            raise HydraDBError(response["error"].replace(self.api_key, "[redacted]"))
+        return response["data"]
 
     def query(
         self,
@@ -91,24 +102,18 @@ class HydraDBClient:
         graph_context: bool = True,
     ) -> list[HydraChunk]:
         """Hybrid recall. ``kind`` is ``"memory"`` or ``"knowledge"``."""
-        payload = {
-            "tenant_id": self.tenant_id,
-            "sub_tenant_id": self.sub_tenant_id,
-            "query": query,
-            "type": kind,
-            "mode": mode,
-            "max_results": max_results,
-            "alpha": alpha,
-            "recency_bias": recency_bias,
-            "graph_context": graph_context,
-        }
-        resp = self._session.post(
-            f"{self.base_url}/query",
-            headers={**self._auth_headers, "Content-Type": "application/json"},
-            json=payload,
-            timeout=self.timeout,
+        data = self._call(
+            "query",
+            tenantId=self.tenant_id,
+            subTenantId=self.sub_tenant_id,
+            query=query,
+            type=kind,
+            mode=mode,
+            maxResults=max_results,
+            alpha=alpha,
+            recencyBias=recency_bias,
+            graphContext=graph_context,
         )
-        data = self._unwrap(resp)
         return [_to_chunk(c) for c in (data.get("chunks") or [])]
 
     def recall_prompt(
@@ -124,21 +129,15 @@ class HydraDBClient:
         a compact block from the recalled chunks. Returns ``""`` when nothing is
         recalled.
         """
-        payload = {
-            "tenant_id": self.tenant_id,
-            "sub_tenant_id": self.sub_tenant_id,
-            "query": query,
-            "type": kind,
-            "mode": mode,
-            "max_results": max_results,
-        }
-        resp = self._session.post(
-            f"{self.base_url}/query",
-            headers={**self._auth_headers, "Content-Type": "application/json"},
-            json=payload,
-            timeout=self.timeout,
+        data = self._call(
+            "query",
+            tenantId=self.tenant_id,
+            subTenantId=self.sub_tenant_id,
+            query=query,
+            type=kind,
+            mode=mode,
+            maxResults=max_results,
         )
-        data = self._unwrap(resp)
         prompt = data.get("llm_prompt")
         if isinstance(prompt, str) and prompt.strip():
             return prompt
@@ -153,19 +152,13 @@ class HydraDBClient:
         "infer"}``. Ingestion is asynchronous: a success here means the sources
         were accepted/queued, not yet indexed.
         """
-        fields = {
-            "tenant_id": (None, self.tenant_id),
-            "sub_tenant_id": (None, self.sub_tenant_id),
-            "type": (None, "knowledge"),
-            "app_knowledge": (None, json.dumps(list(items))),
-        }
-        resp = self._session.post(
-            f"{self.base_url}/context/ingest",
-            headers=self._auth_headers,
-            files=fields,
-            timeout=self.timeout,
+        return self._call(
+            "ingest",
+            database=self.tenant_id,
+            collection=self.sub_tenant_id or None,
+            type="knowledge",
+            appKnowledge=json.dumps(list(items)),
         )
-        return self._unwrap(resp)
 
     def add_text(
         self,
@@ -197,18 +190,13 @@ class HydraDBClient:
         ids = [i for i in (ids or []) if i]
         if not ids:
             return {"deleted_count": 0, "results": []}
-        resp = self._session.delete(
-            f"{self.base_url}/context",
-            headers={**self._auth_headers, "Content-Type": "application/json"},
-            json={
-                "tenant_id": self.tenant_id,
-                "sub_tenant_id": self.sub_tenant_id,
-                "ids": ids,
-                "type": kind,
-            },
-            timeout=self.timeout,
+        return self._call(
+            "delete",
+            tenantId=self.tenant_id,
+            subTenantId=self.sub_tenant_id,
+            ids=ids,
+            type=kind,
         )
-        return self._unwrap(resp)
 
 
 def _to_chunk(raw: dict[str, Any]) -> HydraChunk:
