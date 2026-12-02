@@ -34,12 +34,14 @@ Public API only (recall + knowledge ingest); no HydraDB SDK required.
 Use version 1.1.0 or later. Earlier versions can lose the last turn when Hermes
 exits, and they do not recall memory saved by the other HydraDB plugins.
 
+**Directory (drop-in, recommended):** copy the contents of the `hydradb_hermes/` folder
+(`__init__.py`, `client.py`, `plugin.yaml`) into `~/.hermes/plugins/hydradb/`.
+
 **Catalog:** `hermes plugins install hydradb`, then `hermes memory setup hydradb`.
 This needs a Hermes release that has the `hydradb` catalog entry. Hermes installs
-the commit that its catalog entry names.
-
-**Directory (drop-in):** copy the contents of the `hydradb_hermes/` folder
-(`__init__.py`, `client.py`, `plugin.yaml`) into `~/.hermes/plugins/hydradb/`.
+the commit that its catalog entry names. Today that is an older version (1.0.1),
+without the fixes in 1.1.0. Use the directory install until the catalog lists
+1.1.0.
 
 **pip (entry point):** `pip install hydradb-hermes` into the same Python
 environment that runs Hermes. The package registers through the
