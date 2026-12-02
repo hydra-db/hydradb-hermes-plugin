@@ -63,6 +63,22 @@ For pull-style recall (agent-invoked tools) instead of automatic memory, point
 Hermes at the MCP server (see `hermes-mcp.snippet.json`). The provider gives
 automatic recall/retain, so MCP is optional.
 
+Add this to the `mcp_servers` block of `~/.hermes/config.yaml`:
+
+```yaml
+mcp_servers:
+  hydradb:
+    url: "https://mcp.hydradb.com/mcp"
+    headers:
+      Authorization: "Bearer ${HYDRADB_API_KEY}"
+      X-HydraDB-Database: "${HYDRADB_DATABASE}"
+```
+
+The MCP server needs the `/mcp` path and the `X-HydraDB-Database` header. Without the
+header, it rejects every request with `400 Missing Hydra DB database`. Hermes replaces
+`${HYDRADB_API_KEY}` and `${HYDRADB_DATABASE}` with values from `~/.hermes/.env` or the
+environment. Then start Hermes, or run `/reload-mcp` in an open session.
+
 ## License
 
 Apache-2.0 - Copyright (c) 2026 HydraDB
