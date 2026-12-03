@@ -21,7 +21,7 @@ Implements Hermes' `MemoryProvider` contract:
 | `get_config_schema()` / `save_config()` | setup wizard (api key, tenant) |
 | `name` | `"hydradb"` |
 
-Public API only (recall + knowledge ingest); no HydraDB SDK required.
+The provider uses the HydraDB TypeScript SDK for recall and knowledge ingestion.
 
 ## Prerequisites
 
@@ -35,6 +35,16 @@ Public API only (recall + knowledge ingest); no HydraDB SDK required.
 
 **pip (entry point):** `pip install hydradb-hermes` - registered via the
 `hermes_agent.memory_providers` entry point.
+
+Install Node.js 22 or later, then install the pinned TypeScript SDK once per user.
+The three Python integrations can share this SDK install:
+
+```bash
+npm install --prefix "$HOME/.hydradb/python-plugins" --save-exact @hydradb/sdk@2.1.8
+```
+
+Version 2.1.8 keeps support for the split-layout `app_knowledge` ingest field.
+The Python client uses Node to run the SDK; it does not download dependencies at runtime.
 
 Then enable it in `config.yaml` (memory providers are single-select):
 
@@ -51,6 +61,8 @@ export HYDRADB_DATABASE="your-tenant-id"
 ```
 
 ## Test
+
+Install the SDK as described above before running the loopback tests.
 
 ```bash
 pip install -e ".[test]"
