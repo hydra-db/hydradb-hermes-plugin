@@ -13,9 +13,15 @@ Registers a `MemoryProvider`:
 | `prefetch(query)` | recall relevant context before a turn via `POST /query` (uses the server `llm_prompt` when present) |
 | `sync_turn(user, assistant)` | persist the completed turn off-thread via `POST /context/ingest` |
 
-No tools, hooks, or middleware. Public API only; no HydraDB SDK required.
+No tools, hooks, or middleware. The provider uses the HydraDB TypeScript SDK.
 
 ## Setup
+
+Make sure Node.js 22 or later is available to Hermes, then install the SDK:
+
+```bash
+npm install --prefix "$HOME/.hydradb/python-plugins" --save-exact @hydradb/sdk@2.1.8
+```
 
 Run `hermes memory setup` and pick `hydradb`, or set the environment directly:
 
