@@ -10,12 +10,9 @@ import threading
 import time
 from pathlib import Path
 
-import responses
-
 from hydradb_hermes import HydraDBMemoryProvider
 from hydradb_hermes.client import HydraDBClient
 
-BASE = "https://api.hydradb.com"
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -101,50 +98,70 @@ def _query_ok(chunks, prompt="# Query results\n- found"):
     return {"success": True, "data": {"llm_prompt": prompt, "chunks": chunks}, "error": None}
 
 
-def _provider(monkeypatch=None, mode=None):
-    if monkeypatch is not None:
-        if mode is None:
-            monkeypatch.delenv("HYDRADB_SEARCH_MODE", raising=False)
-        else:
-            monkeypatch.setenv("HYDRADB_SEARCH_MODE", mode)
-    p = HydraDBMemoryProvider(client=HydraDBClient(api_key="k", tenant_id="db"))
+def _provider(httpserver, monkeypatch, mode=None):
+    if mode is None:
+        monkeypatch.delenv("HYDRADB_SEARCH_MODE", raising=False)
+    else:
+        monkeypatch.setenv("HYDRADB_SEARCH_MODE", mode)
+    client = HydraDBClient(api_key="k", tenant_id="db", base_url=httpserver.url_for(""))
+    p = HydraDBMemoryProvider(client=client)
     p.initialize("s1")
     return p
 
 
-@responses.activate
-def test_prefetch_searches_memory_and_knowledge_by_default(monkeypatch):
-    responses.add(responses.POST, f"{BASE}/query", json=_query_ok([{"chunk_content": "x"}]))
-    _provider(monkeypatch).prefetch("codename?")
-    assert json.loads(responses.calls[0].request.body)["type"] == "all"
+def _sent_type(httpserver, index=-1):
+    return json.loads(httpserver.log[index][0].get_data())["type"]
 
 
-@responses.activate
-def test_search_mode_env_selects_kind(monkeypatch):
-    responses.add(responses.POST, f"{BASE}/query", json=_query_ok([{"chunk_content": "x"}]))
+def test_prefetch_searches_memory_and_knowledge_by_default(httpserver, monkeypatch):
+    httpserver.expect_request("/query", method="POST").respond_with_json(_query_ok([{"chunk_content": "x"}]))
+    assert "found" in _provider(httpserver, monkeypatch).prefetch("codename?")
+    assert _sent_type(httpserver, 0) == "all"
+
+
+def test_search_mode_env_selects_kind(httpserver, monkeypatch):
+    httpserver.expect_request("/query", method="POST").respond_with_json(_query_ok([{"chunk_content": "x"}]))
     for mode, wire in (("memory", "memory"), ("knowledge", "knowledge"), ("both", "all"), (" Memory ", "memory")):
-        _provider(monkeypatch, mode).prefetch("q")
-        assert json.loads(responses.calls[-1].request.body)["type"] == wire, mode
+        _provider(httpserver, monkeypatch, mode).prefetch("q")
+        assert _sent_type(httpserver) == wire, mode
 
 
-@responses.activate
-def test_invalid_search_mode_falls_back_to_both(monkeypatch, caplog):
-    responses.add(responses.POST, f"{BASE}/query", json=_query_ok([{"chunk_content": "x"}]))
+def test_invalid_search_mode_falls_back_to_both(httpserver, monkeypatch, caplog):
+    httpserver.expect_request("/query", method="POST").respond_with_json(_query_ok([{"chunk_content": "x"}]))
     with caplog.at_level(logging.WARNING, logger="hydradb_hermes"):
-        _provider(monkeypatch, "everything").prefetch("q")
-    assert json.loads(responses.calls[0].request.body)["type"] == "all"
+        _provider(httpserver, monkeypatch, "everything").prefetch("q")
+    assert _sent_type(httpserver, 0) == "all"
     assert any("HYDRADB_SEARCH_MODE" in r.getMessage() for r in caplog.records)
 
 
-@responses.activate
-def test_prefetch_injects_nothing_when_no_results(monkeypatch):
+def test_prefetch_injects_nothing_when_no_results(httpserver, monkeypatch):
     """The server still renders an llm_prompt ("No results found ...") for zero chunks."""
-    responses.add(
-        responses.POST,
-        f"{BASE}/query",
-        json=_query_ok([], "# Instructions\n\nNo results found for this query.\n"),
+    httpserver.expect_request("/query", method="POST").respond_with_json(
+        _query_ok([], "# Instructions\n\nNo results found for this query.\n")
     )
-    assert _provider(monkeypatch).prefetch("codename?") == ""
+    assert _provider(httpserver, monkeypatch).prefetch("codename?") == ""
+
+
+def test_one_shot_exit_saves_last_turn_through_the_sdk(httpserver, tmp_path):
+    """Same as the exit test above, but the write goes through the real SDK bridge
+    (a Node subprocess) while the interpreter is exiting."""
+    httpserver.expect_request("/context/ingest", method="POST").respond_with_json(
+        {"success": True, "data": {"success_count": 1}, "error": None}
+    )
+    script = textwrap.dedent(
+        f"""
+        import sys
+        sys.path.insert(0, {str(REPO)!r})
+        from hydradb_hermes import HydraDBMemoryProvider
+        from hydradb_hermes.client import HydraDBClient
+
+        client = HydraDBClient(api_key="k", tenant_id="db", base_url={httpserver.url_for("")!r})
+        HydraDBMemoryProvider(client=client).sync_turn("last turn", "reply")
+        """
+    )
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=60)
+    bodies = [req.get_data() for req, _ in httpserver.log]
+    assert len(bodies) == 1 and b"last turn" in bodies[0]
 
 
 def _writer_threads():

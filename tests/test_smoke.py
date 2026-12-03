@@ -1,27 +1,20 @@
-"""Offline tests for the HydraDB Hermes memory provider (no Hermes/network)."""
+"""Offline tests for the HydraDB Hermes memory provider (loopback HTTP, no Hermes needed)."""
 
 import json
 import time
 
-import responses
-
 from hydradb_hermes import HydraDBMemoryProvider
 from hydradb_hermes.client import HydraDBClient
 
-BASE = "https://api.hydradb.com"
 
-
-def _provider():
-    client = HydraDBClient(api_key="k", tenant_id="test_beam", sub_tenant_id="")
+def _provider(httpserver):
+    client = HydraDBClient(api_key="k", tenant_id="test_beam", sub_tenant_id="team", base_url=httpserver.url_for(""))
     return HydraDBMemoryProvider(client=client)
 
 
-@responses.activate
-def test_prefetch_prefers_server_llm_prompt():
-    responses.add(
-        responses.POST,
-        f"{BASE}/query",
-        json={
+def test_prefetch_prefers_server_llm_prompt(httpserver):
+    httpserver.expect_request("/query", method="POST").respond_with_json(
+        {
             "success": True,
             "data": {
                 "llm_prompt": "# Query results\n- mascot is Hydrabyte",
@@ -31,60 +24,54 @@ def test_prefetch_prefers_server_llm_prompt():
         },
         status=200,
     )
-    out = _provider().prefetch("mascot", session_id="s1")
+    out = _provider(httpserver).prefetch("mascot", session_id="s1")
     assert "mascot is Hydrabyte" in out
 
-    sent = json.loads(responses.calls[0].request.body)
+    sent = json.loads(httpserver.log[0][0].get_data())
     assert "kind" not in sent
     assert sent["type"] in ("memory", "knowledge", "all")
 
 
-@responses.activate
-def test_prefetch_falls_back_to_chunks():
-    responses.add(
-        responses.POST,
-        f"{BASE}/query",
-        json={
+def test_prefetch_falls_back_to_chunks(httpserver):
+    httpserver.expect_request("/query", method="POST").respond_with_json(
+        {
             "success": True,
             "data": {"chunks": [{"chunk_content": "deploy on Fridays", "chunk_uuid": "c1"}]},
             "error": None,
         },
         status=200,
     )
-    out = _provider().prefetch("deploy", session_id="s1")
+    out = _provider(httpserver).prefetch("deploy", session_id="s1")
     assert "deploy on Fridays" in out
 
 
-@responses.activate
-def test_sync_turn_ingests_non_blocking():
-    responses.add(
-        responses.POST,
-        f"{BASE}/context/ingest",
-        json={"success": True, "data": {"success_count": 1}, "error": None},
+def test_sync_turn_ingests_non_blocking(httpserver):
+    httpserver.expect_request("/context/ingest", method="POST").respond_with_json(
+        {"success": True, "data": {"success_count": 1}, "error": None},
         status=200,
     )
-    _provider().sync_turn("what is X?", "X is Y", session_id="s1")
-    for _ in range(50):
-        if responses.calls:
+    _provider(httpserver).sync_turn("what is X?", "X is Y", session_id="s1")
+    for _ in range(150):
+        if httpserver.log:
             break
         time.sleep(0.02)
-    assert responses.calls
-    body = responses.calls[0].request.body
+    assert httpserver.log
+    body = httpserver.log[0][0].get_data()
     assert b"app_knowledge" in body
 
 
-def test_is_available_requires_key_and_tenant(monkeypatch):
+def test_is_available_requires_key_and_tenant(monkeypatch, httpserver):
     monkeypatch.delenv("HYDRADB_API_KEY", raising=False)
     monkeypatch.delenv("HYDRADB_DATABASE", raising=False)
-    assert _provider().is_available() is False
+    assert _provider(httpserver).is_available() is False
     monkeypatch.setenv("HYDRADB_API_KEY", "x")
-    assert _provider().is_available() is False
+    assert _provider(httpserver).is_available() is False
     monkeypatch.setenv("HYDRADB_DATABASE", "t")
-    assert _provider().is_available() is True
+    assert _provider(httpserver).is_available() is True
 
 
-def test_name_and_schema():
-    p = _provider()
+def test_name_and_schema(httpserver):
+    p = _provider(httpserver)
     assert p.name == "hydradb"
     assert any(f["key"] == "api_key" for f in p.get_config_schema())
 
@@ -117,9 +104,9 @@ def test_plugin_yaml_version_matches_pyproject():
     assert yaml_version == py_version
 
 
-def test_every_setup_field_is_saved_as_an_env_var():
+def test_every_setup_field_is_saved_as_an_env_var(httpserver):
     """`hermes memory setup` writes a field to .env only through `env_var`; a `choices`
     field is kept only via save_config(), which this provider does not implement."""
-    for field in _provider().get_config_schema():
+    for field in _provider(httpserver).get_config_schema():
         assert field.get("env_var"), field
         assert "choices" not in field, field

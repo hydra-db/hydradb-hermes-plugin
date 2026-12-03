@@ -14,9 +14,15 @@ Registers a `MemoryProvider`:
 | `sync_turn(user, assistant)` | queue the completed turn; one background writer saves it via `POST /context/ingest` |
 | `shutdown()` | at session end, wait up to 10 s until the queued turns are saved (the same wait runs at process exit) |
 
-No tools, hooks, or middleware. Public API only; no HydraDB SDK required.
+No tools, hooks, or middleware. The provider uses the HydraDB TypeScript SDK.
 
 ## Setup
+
+Make sure Node.js 22 or later is available to Hermes, then install the SDK:
+
+```bash
+npm install --prefix "$HOME/.hydradb/python-plugins" --save-exact @hydradb/sdk@2.1.8
+```
 
 Run `hermes memory setup` and pick `hydradb`, or set the environment directly:
 

@@ -22,11 +22,12 @@ Implements Hermes' `MemoryProvider` contract:
 | `get_config_schema()` | fields for `hermes memory setup` (API key, database, collection, search mode). All values are environment variables, so there is no `save_config()`. |
 | `name` | `"hydradb"` |
 
-Public API only (recall + knowledge ingest); no HydraDB SDK required.
+The provider uses the HydraDB TypeScript SDK for recall and knowledge ingestion.
 
 ## Prerequisites
 
 - Python >= 3.10 and a Hermes Agent install
+- Node.js 22 or later, with `@hydradb/sdk` 2.1.8 installed (see Install)
 - A HydraDB account: an API key and a database ([hydradb.com](https://hydradb.com))
 
 ## Install
@@ -35,7 +36,7 @@ Use version 1.1.0 or later. Earlier versions can lose the last turn when Hermes
 exits, and they do not recall memory saved by the other HydraDB plugins.
 
 **Directory (drop-in, recommended):** copy the contents of the `hydradb_hermes/` folder
-(`__init__.py`, `client.py`, `plugin.yaml`) into `~/.hermes/plugins/hydradb/`.
+(`__init__.py`, `client.py`, `_sdk.cjs`, `plugin.yaml`) into `~/.hermes/plugins/hydradb/`.
 
 **Catalog:** `hermes plugins install hydradb`, then `hermes memory setup hydradb`.
 This needs a Hermes release that has the `hydradb` catalog entry. Hermes installs
@@ -46,6 +47,16 @@ without the fixes in 1.1.0. Use the directory install until the catalog lists
 **pip (entry point):** `pip install hydradb-hermes` into the same Python
 environment that runs Hermes. The package registers through the
 `hermes_agent.memory_providers` entry point.
+
+Install Node.js 22 or later, then install the pinned TypeScript SDK once per user.
+The three Python integrations can share this SDK install:
+
+```bash
+npm install --prefix "$HOME/.hydradb/python-plugins" --save-exact @hydradb/sdk@2.1.8
+```
+
+Version 2.1.8 keeps support for the split-layout `app_knowledge` ingest field.
+The Python client uses Node to run the SDK; it does not download dependencies at runtime.
 
 Then enable it in `config.yaml` (memory providers are single-select):
 
@@ -82,6 +93,8 @@ Set the same `HYDRADB_DATABASE` and `HYDRADB_COLLECTION` in each plugin.
   configuration. The environment variable `HYDRADB_SEARCH_MODE=both` also works.
 
 ## Test
+
+Install the SDK as described above before running the loopback tests.
 
 ```bash
 pip install -e ".[test]"
