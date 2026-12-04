@@ -5,9 +5,9 @@
 # HydraDB for Hermes Agent
 
 A [Hermes Agent](https://hermes-agent.nousresearch.com/docs/) **memory provider**
-backed by [HydraDB](https://hydradb.com): relevant context is recalled before
-each turn and completed turns are persisted - the proper native way to make
-HydraDB Hermes' long-term memory (like the supermemory / retaindb / ham providers).
+backed by [HydraDB](https://hydradb.com). Before each turn, it recalls relevant
+context. After each turn, it saves the turn. It is the native way to make HydraDB
+the long-term memory of Hermes (like the supermemory / retaindb / ham providers).
 
 ## How it works
 
@@ -15,25 +15,37 @@ Implements Hermes' `MemoryProvider` contract:
 
 | Method | Role → HydraDB |
 |---|---|
-| `prefetch(query, *, session_id)` | **auto-recall** - returns context injected before the API call → hybrid `POST /query` (prefers server `llm_prompt`) |
-| `sync_turn(user, assistant, ...)` | persist the turn (**non-blocking**, off-thread) → `POST /context/ingest` |
-| `is_available()` | `bool(HYDRADB_API_KEY)` |
-| `get_config_schema()` / `save_config()` | setup wizard (api key, tenant) |
+| `prefetch(query, *, session_id)` | **auto-recall**: returns the context that Hermes injects before the API call → `POST /query` over memory and knowledge (uses the server `llm_prompt`). Returns nothing when there are no results. |
+| `sync_turn(user, assistant, ...)` | saves the turn (**non-blocking**): queues it for one background writer → `POST /context/ingest` (stored as knowledge) |
+| `shutdown()` | Hermes calls it at session end: waits up to 10 s until the queued turns are saved. A process that exits without `shutdown()` gets the same wait at exit. |
+| `is_available()` | `True` when `HYDRADB_API_KEY` and `HYDRADB_DATABASE` (or the old `HYDRADB_TENANT_ID`) are set |
+| `get_config_schema()` | fields for `hermes memory setup` (API key, database, collection, search mode). All values are environment variables, so there is no `save_config()`. |
 | `name` | `"hydradb"` |
 
 The provider uses the HydraDB TypeScript SDK for recall and knowledge ingestion.
 
 ## Prerequisites
 
-- Python >= 3.10, a Hermes Agent install
-- A HydraDB account: API key + tenant ID ([hydradb.com](https://hydradb.com))
+- Python >= 3.10 and a Hermes Agent install
+- Node.js 22 or later, with `@hydradb/sdk` 2.1.8 installed (see Install)
+- A HydraDB account: an API key and a database ([hydradb.com](https://hydradb.com))
 
 ## Install
 
-**Directory (drop-in):** copy the `hydradb_hermes/` folder into
-`~/.hermes/plugins/memory/hydradb/` (it contains `__init__.py` + `plugin.yaml`).
+Use version 1.1.0 or later. Earlier versions can lose the last turn when Hermes
+exits, and they do not recall memory saved by the other HydraDB plugins.
 
-**pip (entry point):** `pip install hydradb-hermes` - registered via the
+**Directory (drop-in, recommended):** copy the contents of the `hydradb_hermes/` folder
+(`__init__.py`, `client.py`, `_sdk.cjs`, `plugin.yaml`) into `~/.hermes/plugins/hydradb/`.
+
+**Catalog:** `hermes plugins install hydradb`, then `hermes memory setup hydradb`.
+This needs a Hermes release that has the `hydradb` catalog entry. Hermes installs
+the commit that its catalog entry names. Today that is an older version (1.0.1),
+without the fixes in 1.1.0. Use the directory install until the catalog lists
+1.1.0.
+
+**pip (entry point):** `pip install hydradb-hermes` into the same Python
+environment that runs Hermes. The package registers through the
 `hermes_agent.memory_providers` entry point.
 
 Install Node.js 22 or later, then install the pinned TypeScript SDK once per user.
@@ -57,8 +69,28 @@ Credentials come from the environment:
 
 ```bash
 export HYDRADB_API_KEY="your-api-key"
-export HYDRADB_DATABASE="your-tenant-id"
+export HYDRADB_DATABASE="your-database"
 ```
+
+## Configuration
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `HYDRADB_API_KEY` | yes | HydraDB API key (secret) |
+| `HYDRADB_DATABASE` | yes | database to read and write. The old name `HYDRADB_TENANT_ID` also works. |
+| `HYDRADB_COLLECTION` | no | collection in the database. The old name `HYDRADB_SUB_TENANT_ID` also works. |
+| `HYDRADB_SEARCH_MODE` | no | what recall searches: `both` (default), `memory`, or `knowledge` |
+| `HYDRADB_BASE_URL` | no | defaults to `https://api.hydradb.com` |
+
+## Share memory with the other HydraDB plugins
+
+Set the same `HYDRADB_DATABASE` and `HYDRADB_COLLECTION` in each plugin.
+
+- Hermes recalls memory and knowledge by default, so it finds what the coding
+  plugins (Claude Code, Codex, Cursor, and others) save as memory.
+- Hermes saves its turns as knowledge. The coding plugins search memory by
+  default. To let them recall Hermes turns, set `"searchMode": "both"` in their
+  configuration. The environment variable `HYDRADB_SEARCH_MODE=both` also works.
 
 ## Test
 

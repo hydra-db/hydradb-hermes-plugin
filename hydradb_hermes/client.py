@@ -125,9 +125,11 @@ class HydraDBClient:
     ) -> str:
         """Hybrid recall as a ready-to-inject string.
 
-        Prefers the server-rendered ``llm_prompt`` when present; otherwise builds
-        a compact block from the recalled chunks. Returns ``""`` when nothing is
-        recalled.
+        ``kind`` is ``"memory"``, ``"knowledge"`` or ``"all"`` (both). Prefers the
+        server-rendered ``llm_prompt`` when present; otherwise builds a compact
+        block from the recalled chunks. Returns ``""`` when nothing is recalled:
+        the server still renders an ``llm_prompt`` ("No results found ...") for
+        zero chunks, and that text must not be injected.
         """
         data = self._call(
             "query",
@@ -138,10 +140,12 @@ class HydraDBClient:
             mode=mode,
             maxResults=max_results,
         )
+        chunks = [_to_chunk(c) for c in (data.get("chunks") or [])]
+        if not chunks:
+            return ""
         prompt = data.get("llm_prompt")
         if isinstance(prompt, str) and prompt.strip():
             return prompt
-        chunks = [_to_chunk(c) for c in (data.get("chunks") or [])]
         lines = [f"- {c.text}" for c in chunks if c.text]
         return "Relevant HydraDB memory:\n" + "\n".join(lines) if lines else ""
 

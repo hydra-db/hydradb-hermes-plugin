@@ -16,7 +16,10 @@ def test_prefetch_prefers_server_llm_prompt(httpserver):
     httpserver.expect_request("/query", method="POST").respond_with_json(
         {
             "success": True,
-            "data": {"llm_prompt": "# Query results\n- mascot is Hydrabyte", "chunks": []},
+            "data": {
+                "llm_prompt": "# Query results\n- mascot is Hydrabyte",
+                "chunks": [{"chunk_content": "mascot is Hydrabyte", "chunk_uuid": "c1"}],
+            },
             "error": None,
         },
         status=200,
@@ -26,7 +29,7 @@ def test_prefetch_prefers_server_llm_prompt(httpserver):
 
     sent = json.loads(httpserver.log[0][0].get_data())
     assert "kind" not in sent
-    assert sent["type"] in ("memory", "knowledge")
+    assert sent["type"] in ("memory", "knowledge", "all")
 
 
 def test_prefetch_falls_back_to_chunks(httpserver):
@@ -85,3 +88,25 @@ def test_extract_text_unwraps_envelope_with_trailing_context():
     assert out.startswith("Ship Friday.")
     assert "Extra context:" in out
     assert "document_metadata" not in out
+
+
+def test_plugin_yaml_version_matches_pyproject():
+    """Hermes shows plugin.yaml's version; PyPI uses pyproject's. Keep them the same."""
+    import re
+    from pathlib import Path
+
+    import hydradb_hermes
+
+    pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+    plugin_yaml = (Path(hydradb_hermes.__file__).parent / "plugin.yaml").read_text()
+    py_version = re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1)
+    yaml_version = re.search(r"^version: *\"?([^\"\s]+)", plugin_yaml, re.M).group(1)
+    assert yaml_version == py_version
+
+
+def test_every_setup_field_is_saved_as_an_env_var(httpserver):
+    """`hermes memory setup` writes a field to .env only through `env_var`; a `choices`
+    field is kept only via save_config(), which this provider does not implement."""
+    for field in _provider(httpserver).get_config_schema():
+        assert field.get("env_var"), field
+        assert "choices" not in field, field

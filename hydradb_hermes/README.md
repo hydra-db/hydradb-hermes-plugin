@@ -10,8 +10,9 @@ Registers a `MemoryProvider`:
 
 | Method | Role |
 |---|---|
-| `prefetch(query)` | recall relevant context before a turn via `POST /query` (uses the server `llm_prompt` when present) |
-| `sync_turn(user, assistant)` | persist the completed turn off-thread via `POST /context/ingest` |
+| `prefetch(query)` | recall relevant memory and knowledge before a turn via `POST /query` (uses the server `llm_prompt`). Injects nothing when there are no results. |
+| `sync_turn(user, assistant)` | queue the completed turn; one background writer saves it via `POST /context/ingest` |
+| `shutdown()` | at session end, wait up to 10 s until the queued turns are saved (the same wait runs at process exit) |
 
 No tools, hooks, or middleware. The provider uses the HydraDB TypeScript SDK.
 
@@ -27,8 +28,8 @@ Run `hermes memory setup` and pick `hydradb`, or set the environment directly:
 
 ```bash
 export HYDRADB_API_KEY="your-api-key"
-export HYDRADB_DATABASE="your-tenant-id"
-# optional: HYDRADB_COLLECTION, HYDRADB_BASE_URL
+export HYDRADB_DATABASE="your-database"
+# optional: HYDRADB_COLLECTION, HYDRADB_SEARCH_MODE, HYDRADB_BASE_URL
 ```
 
 Then enable it:
@@ -43,8 +44,9 @@ memory:
 | Variable | Required | Purpose |
 |---|---|---|
 | `HYDRADB_API_KEY` | yes | HydraDB API key (secret) |
-| `HYDRADB_DATABASE` | yes | database/tenant to read and write |
-| `HYDRADB_COLLECTION` | no | sub-tenant scope |
+| `HYDRADB_DATABASE` | yes | database to read and write (old name `HYDRADB_TENANT_ID` also works) |
+| `HYDRADB_COLLECTION` | no | collection in the database (old name `HYDRADB_SUB_TENANT_ID` also works) |
+| `HYDRADB_SEARCH_MODE` | no | what recall searches: `both` (default), `memory`, or `knowledge` |
 | `HYDRADB_BASE_URL` | no | defaults to `https://api.hydradb.com` |
 
 The provider reports unavailable until `HYDRADB_API_KEY` and `HYDRADB_DATABASE`
