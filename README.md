@@ -35,6 +35,10 @@ The provider uses the HydraDB TypeScript SDK for recall and knowledge ingestion.
 Use version 1.1.0 or later. Earlier versions can lose the last turn when Hermes
 exits, and they do not recall memory saved by the other HydraDB plugins.
 
+> **Release status.** Version 1.1.0 is not on PyPI yet:
+> `pip install hydradb-hermes` installs 1.0.2. The directory install below
+> gives 1.1.0 today.
+
 **Directory (drop-in, recommended):** copy the contents of the `hydradb_hermes/` folder
 (`__init__.py`, `client.py`, `_sdk.cjs`, `plugin.yaml`) into `~/.hermes/plugins/hydradb/`.
 
@@ -44,9 +48,16 @@ the commit that its catalog entry names. Today that is an older version (1.0.1),
 without the fixes in 1.1.0. Use the directory install until the catalog lists
 1.1.0.
 
-**pip (entry point):** `pip install hydradb-hermes` into the same Python
-environment that runs Hermes. The package registers through the
-`hermes_agent.memory_providers` entry point.
+**pip (entry point):** install into the same Python environment that runs
+Hermes. The package registers through the `hermes_agent.memory_providers` entry
+point. Until 1.1.0 is on PyPI, install from GitHub:
+
+```bash
+pip install "hydradb-hermes @ git+https://github.com/hydra-db/hydradb-hermes-plugin.git@main"
+```
+
+When 1.1.0 is on PyPI, `pip install "hydradb-hermes>=1.1.0"` replaces the
+GitHub install.
 
 Install Node.js 22 or later, then install the pinned TypeScript SDK once per user.
 The three Python integrations can share this SDK install:
