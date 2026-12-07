@@ -203,6 +203,13 @@ class HydraDBClient:
         )
 
 
+def _first_present(raw: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if raw.get(key) is not None:
+            return raw[key]
+    return None
+
+
 def _to_chunk(raw: dict[str, Any]) -> HydraChunk:
     """Normalise a wire chunk into :class:`HydraChunk`.
 
@@ -216,7 +223,7 @@ def _to_chunk(raw: dict[str, Any]) -> HydraChunk:
         raw_text = raw.get("text") or raw.get("content") or ""
     return HydraChunk(
         text=_extract_text(raw_text),
-        score=raw.get("relevancy_score") or raw.get("score") or raw.get("relevance_score"),
+        score=_first_present(raw, "relevancy_score", "score", "relevance_score"),
         source_title=raw.get("source_title") or raw.get("title") or "",
         id=raw.get("chunk_uuid") or raw.get("id") or "",
         metadata=raw.get("metadata") or {},
