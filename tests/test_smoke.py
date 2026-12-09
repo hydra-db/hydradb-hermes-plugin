@@ -90,6 +90,18 @@ def test_extract_text_unwraps_envelope_with_trailing_context():
     assert "document_metadata" not in out
 
 
+def test_to_chunk_preserves_zero_score():
+    """A relevancy score of 0.0 is a real score, not a missing one."""
+    from hydradb_hermes.client import _to_chunk
+
+    assert _to_chunk({"chunk_content": "x", "relevancy_score": 0.0}).score == 0.0
+    # 0.0 must win over the fallback fields, not be replaced by them.
+    assert _to_chunk({"chunk_content": "x", "relevancy_score": 0.0, "score": 0.7}).score == 0.0
+    assert _to_chunk({"chunk_content": "x", "score": 0.0}).score == 0.0
+    assert _to_chunk({"chunk_content": "x"}).score is None
+    assert _to_chunk({"chunk_content": "x", "relevancy_score": 0.25}).score == 0.25
+
+
 def test_plugin_yaml_version_matches_pyproject():
     """Hermes shows plugin.yaml's version; PyPI uses pyproject's. Keep them the same."""
     import re
