@@ -156,13 +156,27 @@ class HydraDBClient:
         "infer"}``. Ingestion is asynchronous: a success here means the sources
         were accepted/queued, not yet indexed.
         """
-        return self._call(
+        data = self._call(
             "ingest",
             database=self.tenant_id,
             collection=self.sub_tenant_id or None,
             type="knowledge",
             appKnowledge=json.dumps(list(items)),
         )
+        failed = [
+            row for row in data.get("results") or []
+            if row.get("status") == "failed" or row.get("error") or row.get("error_code")
+        ]
+        failed_count = max(len(failed), int(data.get("failed_count") or 0))
+        if failed_count:
+            queued_count = int(data.get("success_count") or 0)
+            detail = [
+                f"{row.get('id')}: {row.get('error') or row.get('error_code') or 'failed'}"[:256]
+                for row in failed[:10]
+            ]
+            message = f"ingest rejected {failed_count} item(s), {queued_count} queued: {detail}"
+            raise HydraDBError(message.replace(self.api_key, "[redacted]"))
+        return data
 
     def add_text(
         self,
