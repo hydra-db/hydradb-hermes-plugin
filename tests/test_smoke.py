@@ -122,3 +122,24 @@ def test_every_setup_field_is_saved_as_an_env_var(httpserver):
     for field in _provider(httpserver).get_config_schema():
         assert field.get("env_var"), field
         assert "choices" not in field, field
+
+
+def test_every_request_names_the_plugin_and_its_version(httpserver):
+    import re
+    from pathlib import Path
+
+    import hydradb_hermes
+
+    plugin_yaml = (Path(hydradb_hermes.__file__).parent / "plugin.yaml").read_text()
+    version = re.search(r"^version: *\"?([^\"\s]+)", plugin_yaml, re.M).group(1)
+    httpserver.expect_request("/query", method="POST").respond_with_json(
+        {"success": True, "data": {"chunks": []}, "error": None}
+    )
+    httpserver.expect_request("/context/ingest", method="POST").respond_with_json(
+        {"success": True, "data": {"success_count": 1}, "error": None}
+    )
+    client = HydraDBClient(api_key="k", tenant_id="test_beam", sub_tenant_id="team", base_url=httpserver.url_for(""))
+    client.query("q")
+    client.add_text("remember pnpm")
+    expected = f"hydradb-hermes-plugin/{version}"
+    assert [request.headers.get("X-HydraDB-Client") for request, _ in httpserver.log] == [expected, expected]

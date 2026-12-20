@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import uuid
@@ -12,6 +13,14 @@ from typing import Any, Iterable
 
 DEFAULT_BASE_URL = "https://api.hydradb.com"
 _SDK_VERSION = "2.1.8"
+
+# Every request names this plugin, so the API counts it as plugin traffic and not as the SDK's.
+# The version comes from plugin.yaml, because Hermes installs this folder by copying it, without
+# package metadata.
+_PLUGIN_VERSION = re.search(
+    r'^version: *"?([^"\s]+)', Path(__file__).with_name("plugin.yaml").read_text(encoding="utf-8"), re.M
+).group(1)
+_CLIENT_HEADERS = {"X-HydraDB-Client": f"hydradb-hermes-plugin/{_PLUGIN_VERSION}"}
 
 
 class HydraDBError(RuntimeError):
@@ -69,6 +78,7 @@ class HydraDBClient:
             "token": self.api_key,
             "baseUrl": self.base_url,
             "timeoutInSeconds": self.timeout,
+            "headers": _CLIENT_HEADERS,
             "request": request,
         }
         try:

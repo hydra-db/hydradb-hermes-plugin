@@ -2,9 +2,9 @@ const { readFileSync } = require("node:fs");
 const { HydraDBClient, HydraDBTimeoutError, serialization } = require(process.argv[2]);
 
 async function main() {
-  const { operation, token, baseUrl, timeoutInSeconds, request } =
+  const { operation, token, baseUrl, timeoutInSeconds, headers, request } =
     JSON.parse(readFileSync(0, "utf8"));
-  const client = new HydraDBClient({ token, baseUrl, timeoutInSeconds, maxRetries: 0 });
+  const client = new HydraDBClient({ token, baseUrl, timeoutInSeconds, maxRetries: 0, headers });
   try {
     let response;
     let codec;
