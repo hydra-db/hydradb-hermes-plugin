@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 DEFAULT_BASE_URL = "https://api.hydradb.com"
-_SDK_VERSION = "2.1.8"
+_SDK_VERSION = "2.1.11"  # the version the install command names
 
 # Every request names this plugin, so the API counts it as plugin traffic and not as the SDK's.
 # The version comes from plugin.yaml, because Hermes installs this folder by copying it, without
@@ -21,6 +21,15 @@ _PLUGIN_VERSION = re.search(
     r'^version: *"?([^"\s]+)', Path(__file__).with_name("plugin.yaml").read_text(encoding="utf-8"), re.M
 ).group(1)
 _CLIENT_HEADERS = {"X-HydraDB-Client": f"hydradb-hermes-plugin/{_PLUGIN_VERSION}"}
+
+
+def _sdk_supported(sdk_version: Any) -> bool:
+    """True for 2.1.8, and for 2.1.11 or a later 2.x.
+
+    2.1.9 is refused: it drops the app_knowledge field of an ingest without an error.
+    """
+    match = re.fullmatch(r"2\.(\d+)\.(\d+)", str(sdk_version))
+    return sdk_version == "2.1.8" or (match is not None and (int(match[1]), int(match[2])) >= (1, 11))
 
 
 class HydraDBError(RuntimeError):
@@ -66,7 +75,7 @@ class HydraDBClient:
             version = json.loads((self._sdk / "package.json").read_text(encoding="utf-8"))["version"]
         except (OSError, ValueError, KeyError, TypeError):
             version = None
-        if version != _SDK_VERSION:
+        if not _sdk_supported(version):
             raise HydraDBError(
                 'Install the HydraDB TypeScript SDK with '
                 f'npm install --prefix "$HOME/.hydradb/python-plugins" --save-exact @hydradb/sdk@{_SDK_VERSION}'

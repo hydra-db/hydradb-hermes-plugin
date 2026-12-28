@@ -27,7 +27,7 @@ The provider uses the HydraDB TypeScript SDK for recall and knowledge ingestion.
 ## Prerequisites
 
 - Python >= 3.10 and a Hermes Agent install
-- Node.js 22 or later, with `@hydradb/sdk` 2.1.8 installed (see Install)
+- Node.js 22 or later, with `@hydradb/sdk` 2.1.11 installed (see Install)
 - A HydraDB account: an API key and a database ([hydradb.com](https://hydradb.com))
 
 ## Install
@@ -48,14 +48,17 @@ without the fixes in 1.1.0. Use the directory install until the catalog lists
 environment that runs Hermes. The package registers through the
 `hermes_agent.memory_providers` entry point.
 
-Install Node.js 22 or later, then install the pinned TypeScript SDK once per user.
+Install Node.js 22 or later, then install the TypeScript SDK once per user.
 The three Python integrations can share this SDK install:
 
 ```bash
-npm install --prefix "$HOME/.hydradb/python-plugins" --save-exact @hydradb/sdk@2.1.8
+npm install --prefix "$HOME/.hydradb/python-plugins" --save-exact @hydradb/sdk@2.1.11
 ```
 
-Version 2.1.8 keeps support for the split-layout `app_knowledge` ingest field.
+The plugin accepts 2.1.11 or a later 2.x version, and 2.1.8. It refuses 2.1.9,
+which drops the `app_knowledge` ingest field.
+Before you move an existing 2.1.8 install to 2.1.11, upgrade every HydraDB
+Python plugin that shares it: older plugin releases start only with 2.1.8.
 The Python client uses Node to run the SDK; it does not download dependencies at runtime.
 
 Then enable it in `config.yaml` (memory providers are single-select):
